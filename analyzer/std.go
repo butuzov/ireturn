@@ -222,4 +222,9 @@ var std = map[string]struct{}{
 	"encoding/json/jsontext": {},
 	"encoding/json/v2":       {},
 	"uuid":                   {},
+	// added in Go v1.28 in compare to v1.27 (docker image)
+	"go/analysis":         {},
+	"go/types/exportdata": {},
+	"simd":                {},
+	"simd/archsimd":       {},
 }

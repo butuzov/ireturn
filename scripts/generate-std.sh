@@ -2,7 +2,7 @@
 
 mkdir -p .tmp
 
-tip=27
+tip=28
 
 # create std pkg list
 for i in $(seq 1 $tip); do
