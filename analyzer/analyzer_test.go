@@ -1,17 +1,19 @@
 package analyzer
 
 import (
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/butuzov/ireturn/analyzer/internal/types"
 	"github.com/stretchr/testify/assert"
 	"golang.org/x/tools/go/analysis/analysistest"
-
-	"github.com/butuzov/ireturn/analyzer/internal/types"
 )
 
 const testPackageName = "example"
@@ -29,14 +31,77 @@ type testCase struct {
 	fail error    // if linter expected to fail - errors is expected to be non nil
 }
 
+func find(
+	data map[string]map[int][]string,
+	key string,
+	version int,
+) []string {
+
+	versions, ok := data[key]
+	if !ok {
+		return []string{}
+	}
+
+	maxVersion := -1
+	for v := range versions {
+		if v <= version && v > maxVersion {
+			maxVersion = v
+		}
+	}
+
+	if maxVersion == -1 {
+		return []string{}
+	}
+
+	return versions[maxVersion]
+}
+
+func load(filename string) (map[string]map[int][]string, error) {
+	data, err := os.ReadFile(filename)
+	if err != nil {
+		return nil, err
+	}
+
+	var e map[string]map[int][]string
+	if err := json.Unmarshal(data, &e); err != nil {
+		return nil, err
+	}
+
+	return e, nil
+}
+
 func TestAll(t *testing.T) {
+	var initError error
 	tests := []testCase{}
+
+	wants, initError := load("testdata/expectations/expectation.json")
+	if initError != nil {
+		t.Error("can't load expectations")
+		t.FailNow()
+	}
+	// assert.Empty(t, wants)
+
+	// Assume we not switched to v2
+	runtimeVersion := runtime.Version()
+	if strings.HasPrefix(runtimeVersion, "go") {
+		runtimeVersion = runtimeVersion[2:6]
+	} else {
+		runtimeVersion = runtimeVersion[1:4]
+
+	}
+	fmt.Printf("version %s\n", runtimeVersion)
+	minorVersion, initError := strconv.Atoi(strings.Split(runtimeVersion, ".")[1])
+	if initError != nil {
+		t.Error("can't obtain version")
+		t.FailNow()
+	}
+
+	_ = wants
 
 	tests = append(tests, testCase{
 		name: "Hello World",
 		mask: []string{"hello-world.go", "go.*"},
 		meta: map[string]string{},
-		want: []string{},
 	})
 
 	// tests = append(tests, testCase{
@@ -52,7 +117,6 @@ func TestAll(t *testing.T) {
 		meta: map[string]string{
 			"allow": types.NameEmpty,
 		},
-		want: []string{},
 	})
 
 	tests = append(tests, testCase{
@@ -60,9 +124,6 @@ func TestAll(t *testing.T) {
 		mask: []string{"empty_interface.go", "go.*"},
 		meta: map[string]string{
 			"reject": types.NameEmpty,
-		},
-		want: []string{
-			"fooInterface returns interface (interface{})",
 		},
 	})
 
@@ -72,7 +133,6 @@ func TestAll(t *testing.T) {
 		meta: map[string]string{
 			"allow": types.NameAnon,
 		},
-		want: []string{}, // no errors expected as anon interfaces are allowed
 	})
 
 	tests = append(tests, testCase{
@@ -81,9 +141,6 @@ func TestAll(t *testing.T) {
 		meta: map[string]string{
 			"reject": types.NameAnon,
 		},
-		want: []string{
-			"NewAnonymousInterface returns interface (anonymous interface)",
-		},
 	})
 
 	tests = append(tests, testCase{
@@ -91,10 +148,6 @@ func TestAll(t *testing.T) {
 		mask: []string{"disallow_directive_ok.go", "go.*"},
 		meta: map[string]string{
 			"reject": types.NameEmpty,
-		},
-		want: []string{
-			"dissAllowDirective2 returns interface (interface{})",
-			"dissAllowDirective6 returns interface (interface{})",
 		},
 	})
 
@@ -105,14 +158,6 @@ func TestAll(t *testing.T) {
 			"reject":   types.NameEmpty,
 			"nonolint": "true",
 		},
-		want: []string{
-			"dissAllowDirective1 returns interface (interface{})",
-			"dissAllowDirective2 returns interface (interface{})",
-			"dissAllowDirective3 returns interface (interface{})",
-			"dissAllowDirective4 returns interface (interface{})",
-			"dissAllowDirective5 returns interface (interface{})",
-			"dissAllowDirective6 returns interface (interface{})",
-		},
 	})
 
 	tests = append(tests, testCase{
@@ -121,7 +166,6 @@ func TestAll(t *testing.T) {
 		meta: map[string]string{
 			"allow": types.NameError,
 		},
-		want: []string{},
 	})
 
 	tests = append(tests, testCase{
@@ -129,12 +173,6 @@ func TestAll(t *testing.T) {
 		mask: []string{"errors.go", "go.*"},
 		meta: map[string]string{
 			"reject": types.NameError,
-		},
-		want: []string{
-			"errorReturn returns interface (error)",
-			"errorAliasReturn returns interface (error)",
-			"errorTypeReturn returns interface (error)",
-			"newErrorInterface returns interface (error)",
 		},
 	})
 
@@ -148,14 +186,6 @@ func TestAll(t *testing.T) {
 		meta: map[string]string{
 			"allow": "",
 		},
-		want: []string{
-			"s returns interface (github.com/foo/bar.Buzzer)",
-			"New returns interface (github.com/foo/bar.Buzzer)",
-			"NewDeclared returns interface (internal/sample.Doer)",
-			"newIDoer returns interface (example.iDoer)",
-			"newIDoerAny returns interface (example.iDoerAny)",
-			"NewNamedStruct returns interface (example.FooerBarer)",
-		},
 	})
 
 	tests = append(tests, testCase{
@@ -163,11 +193,6 @@ func TestAll(t *testing.T) {
 		mask: []string{"named_*.go", "github.com/foo/bar/*", "internal/sample/*"},
 		meta: map[string]string{
 			"reject": types.NameStdLib,
-		},
-		want: []string{
-			"NamedContext returns interface (context.Context)",
-			"NamedBytes returns interface (io.Writer)",
-			"NamedStdFile returns interface (go/types.Importer)",
 		},
 	})
 
@@ -177,14 +202,6 @@ func TestAll(t *testing.T) {
 		meta: map[string]string{
 			"allow": types.NameStdLib,
 		},
-		want: []string{
-			"s returns interface (github.com/foo/bar.Buzzer)",
-			"New returns interface (github.com/foo/bar.Buzzer)",
-			"NewDeclared returns interface (internal/sample.Doer)",
-			"newIDoer returns interface (example.iDoer)",
-			"newIDoerAny returns interface (example.iDoerAny)",
-			"NewNamedStruct returns interface (example.FooerBarer)",
-		},
 	})
 
 	tests = append(tests, testCase{
@@ -192,15 +209,6 @@ func TestAll(t *testing.T) {
 		mask: []string{"named_*.go", "github.com/foo/bar/*", "internal/sample/*"},
 		meta: map[string]string{
 			"allow": "github.com/foo/bar", // only valid interface is from this package.
-		},
-		want: []string{
-			"NewDeclared returns interface (internal/sample.Doer)",
-			"newIDoer returns interface (example.iDoer)",
-			"newIDoerAny returns interface (example.iDoerAny)",
-			"NewNamedStruct returns interface (example.FooerBarer)",
-			"NamedContext returns interface (context.Context)",
-			"NamedBytes returns interface (io.Writer)",
-			"NamedStdFile returns interface (go/types.Importer)",
 		},
 	})
 
@@ -210,10 +218,6 @@ func TestAll(t *testing.T) {
 		meta: map[string]string{
 			"reject": "github.com/foo/bar", // only valid interface is from this package.
 		},
-		want: []string{
-			"s returns interface (github.com/foo/bar.Buzzer)",
-			"New returns interface (github.com/foo/bar.Buzzer)",
-		},
 	})
 
 	tests = append(tests, testCase{
@@ -221,9 +225,6 @@ func TestAll(t *testing.T) {
 		mask: []string{"named_*.go", "github.com/foo/bar/*", "internal/sample/*"},
 		meta: map[string]string{
 			"reject": "\\.Doer", //
-		},
-		want: []string{
-			"NewDeclared returns interface (internal/sample.Doer)",
 		},
 	})
 
@@ -233,39 +234,12 @@ func TestAll(t *testing.T) {
 		meta: map[string]string{
 			"allow": "\\.Doer", // allow only Doer interfaces from any package
 		},
-		want: []string{
-			"s returns interface (github.com/foo/bar.Buzzer)",
-			"New returns interface (github.com/foo/bar.Buzzer)",
-			"newIDoer returns interface (example.iDoer)",
-			"newIDoerAny returns interface (example.iDoerAny)",
-			"NewNamedStruct returns interface (example.FooerBarer)",
-			"NamedContext returns interface (context.Context)",
-			"NamedBytes returns interface (io.Writer)",
-			"NamedStdFile returns interface (go/types.Importer)",
-		},
 	})
 
 	tests = append(tests, testCase{
 		name: "defaults",
 		mask: []string{"*.go", "github.com/foo/bar/*", "internal/sample/*"},
 		meta: map[string]string{}, // skipping any configuration to run default one.
-		want: []string{
-			"Min returns generic interface (T) of type param ~int | ~float64 | ~float32",
-			"MixedReturnParameters returns generic interface (T) of type param ~int | ~float64 | ~float32",
-			"MixedReturnParameters returns generic interface (K) of type param ~int | ~float64 | ~float32",
-			"Max returns generic interface (foobar) of type param ~int | ~float64 | ~float32",
-			"SumIntsOrFloats returns generic interface (V) of type param int64 | float64",
-			"FuncWithGenericAny_NamedReturn returns generic interface (T_ANY) of type param any",
-			"FuncWithGenericAny returns generic interface (T_ANY) of type param any",
-			"Get returns generic interface (V_COMPARABLE) of type param comparable",
-			"Get returns generic interface (V_ANY) of type param any",
-			"s returns interface (github.com/foo/bar.Buzzer)",
-			"New returns interface (github.com/foo/bar.Buzzer)",
-			"NewDeclared returns interface (internal/sample.Doer)",
-			"newIDoer returns interface (example.iDoer)",
-			"newIDoerAny returns interface (example.iDoerAny)",
-			"NewNamedStruct returns interface (example.FooerBarer)",
-		},
 	})
 
 	tests = append(tests, testCase{
@@ -273,33 +247,6 @@ func TestAll(t *testing.T) {
 		mask: []string{"*.go", "github.com/foo/bar/*", "internal/sample/*"},
 		meta: map[string]string{
 			"allow": types.NameStdLib, // allow only interfaces from standard library (e.g. io.Writer, fmt.Stringer)
-		},
-		want: []string{
-			"NewAnonymousInterface returns interface (anonymous interface)",
-			"dissAllowDirective2 returns interface (interface{})",
-			"dissAllowDirective6 returns interface (interface{})",
-			"fooInterface returns interface (interface{})",
-			"errorReturn returns interface (error)",
-			"errorAliasReturn returns interface (error)",
-			"errorTypeReturn returns interface (error)",
-			"newErrorInterface returns interface (error)",
-			"Min returns generic interface (T) of type param ~int | ~float64 | ~float32",
-			"MixedReturnParameters returns generic interface (T) of type param ~int | ~float64 | ~float32",
-			"MixedReturnParameters returns generic interface (K) of type param ~int | ~float64 | ~float32",
-			"Max returns generic interface (foobar) of type param ~int | ~float64 | ~float32",
-			"SumIntsOrFloats returns generic interface (V) of type param int64 | float64",
-			"FuncWithGenericAny_NamedReturn returns generic interface (T_ANY) of type param any",
-			"FuncWithGenericAny returns generic interface (T_ANY) of type param any",
-			"Get returns generic interface (V_COMPARABLE) of type param comparable",
-			"Get returns generic interface (V_ANY) of type param any",
-			"FunctionAny returns interface (any)",
-			"FunctionInterface returns interface (interface{})",
-			"s returns interface (github.com/foo/bar.Buzzer)",
-			"New returns interface (github.com/foo/bar.Buzzer)",
-			"NewDeclared returns interface (internal/sample.Doer)",
-			"newIDoer returns interface (example.iDoer)",
-			"newIDoerAny returns interface (example.iDoerAny)",
-			"NewNamedStruct returns interface (example.FooerBarer)",
 		},
 	})
 
@@ -310,17 +257,6 @@ func TestAll(t *testing.T) {
 		meta: map[string]string{
 			"reject": types.NameGeneric, // reject only generic interfaces
 		},
-		want: []string{
-			"Min returns generic interface (T) of type param ~int | ~float64 | ~float32",
-			"MixedReturnParameters returns generic interface (T) of type param ~int | ~float64 | ~float32",
-			"MixedReturnParameters returns generic interface (K) of type param ~int | ~float64 | ~float32",
-			"Max returns generic interface (foobar) of type param ~int | ~float64 | ~float32",
-			"SumIntsOrFloats returns generic interface (V) of type param int64 | float64",
-			"FuncWithGenericAny_NamedReturn returns generic interface (T_ANY) of type param any",
-			"FuncWithGenericAny returns generic interface (T_ANY) of type param any",
-			"Get returns generic interface (V_COMPARABLE) of type param comparable",
-			"Get returns generic interface (V_ANY) of type param any",
-		},
 	})
 
 	tests = append(tests, testCase{
@@ -328,27 +264,6 @@ func TestAll(t *testing.T) {
 		mask: []string{"*.go", "github.com/foo/bar/*", "internal/sample/*"},
 		meta: map[string]string{
 			"allow": types.NameGeneric, // allow only generic interfaces
-		},
-		want: []string{
-			"NewAnonymousInterface returns interface (anonymous interface)",
-			"dissAllowDirective2 returns interface (interface{})",
-			"dissAllowDirective6 returns interface (interface{})",
-			"fooInterface returns interface (interface{})",
-			"errorReturn returns interface (error)",
-			"errorAliasReturn returns interface (error)",
-			"errorTypeReturn returns interface (error)",
-			"newErrorInterface returns interface (error)",
-			"FunctionAny returns interface (any)",
-			"FunctionInterface returns interface (interface{})",
-			"s returns interface (github.com/foo/bar.Buzzer)",
-			"New returns interface (github.com/foo/bar.Buzzer)",
-			"NewDeclared returns interface (internal/sample.Doer)",
-			"newIDoer returns interface (example.iDoer)",
-			"newIDoerAny returns interface (example.iDoerAny)",
-			"NewNamedStruct returns interface (example.FooerBarer)",
-			"NamedContext returns interface (context.Context)",
-			"NamedBytes returns interface (io.Writer)",
-			"NamedStdFile returns interface (go/types.Importer)",
 		},
 	})
 
@@ -359,10 +274,10 @@ func TestAll(t *testing.T) {
 			"allow":  types.NameStdLib,
 			"reject": types.NameStdLib,
 		},
-		want: []string{},
 	})
 
 	for _, tt := range tests {
+		tt.want = find(wants, tt.name, minorVersion)
 		t.Run(tt.name, tt.test())
 	}
 }
