@@ -1,5 +1,7 @@
 version: "3"
 
+env:
+  GO: go
 tasks:
   default:
     sources:
@@ -28,7 +30,8 @@ tasks:
     go tool cover -html=coverage.cov
 
   tests: |
-    go test -v -count=1 -race \
+    $GO version
+    $GO test -v -count=1 -race \
       -failfast \
       -parallel=2 \
       -timeout=1m \
